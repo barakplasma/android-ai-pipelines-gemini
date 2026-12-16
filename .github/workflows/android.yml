@@ -34,12 +34,22 @@ jobs:
           path: ${{ runner.temp }}/ai-pipelines-gradle
           key: dagger-gradle-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: dagger-gradle-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Compute release version
+        id: version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            ver="${GITHUB_REF_NAME#v}"
+          else
+            ver="1.1.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "version_name=$ver" >> "$GITHUB_OUTPUT"
       - name: Dagger build, unit tests, lint and Android 16 emulator tests
         uses: dagger/dagger-for-github@v8.4.1
         env:
-          # Every run is a newer version; main pushes are released as v1.0.<run number>.
+          # Every run is a newer version; main pushes are released as v1.1.<run number> (or exact v* tag).
           VERSION_CODE: ${{ github.run_number }}
-          VERSION_NAME: 1.0.${{ github.run_number }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
           # Optional stable signing key (see README "Auto-updates with Obtainium"). Empty = random debug key.
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -95,14 +105,19 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             release_tag="$GITHUB_REF_NAME"
           else
-            release_tag="v1.0.${RUN_NUMBER}" # matches the APK's versionName, so Obtainium can compare
+            release_tag="v1.1.${RUN_NUMBER}" # matches the APK's versionName, so Obtainium can compare
           fi
           cat > /tmp/release-notes.md <<'NOTES'
           AI Pipelines debug APK for personal sideloading. Requires Android 16/API 36 or newer. Built, unit-tested, linted and tested on an Android 16 emulator with Dagger.
 
-          Share text to AI Pipelines and run a chain of steps: ML Kit Translate, ML Kit Summarize, Gemini Nano prompts and OpenAI-compatible endpoints (chat completions or responses). Also Rewrite, Proofread, Entity Extraction, Language ID and Smart Reply nodes; share the final output onwards. No notification access. Summarize, Nano prompts, Rewrite and Proofread need a supported Gemini Nano/AICore device. Install ai-pipelines-debug.apk (ai-pipelines-androidTest.apk is only for tests). For auto-updates, follow the README's Obtainium section. Verify downloads with SHA256SUMS.
+          ### Highlights
+          - **Indra OCR (on-device, optional image step):** Multilingual document OCR across 80+ languages powered by ONNX Runtime (`datalab-to/indra-ocr`, non-math bundle ~43 MB downloaded on demand from Hugging Face, governed by `datalab-openrail-m`). Includes automatic page orientation, reading order & layout analysis, optional table parsing, and per-step Markdown, Plain text, or JSON output. Works with shared images, picked images, and Document Scanner.
+
+          Share text, images, or audio to AI Pipelines and run a chain of steps: ML Kit Translate, ML Kit Summarize, Gemini Nano prompts, Speech Recognition, Text to speech, Save to file, Indra OCR, ML Kit vision nodes, and OpenAI-compatible remote endpoints (chat completions or responses). Also Rewrite, Proofread, Entity Extraction, Language ID and Smart Reply nodes; share the final output onwards. No notification access. Summarize, Nano prompts, Rewrite, Proofread, Image Description, and Speech Recognition need a supported Gemini Nano/AICore device. Install `ai-pipelines-debug.apk` (`ai-pipelines-androidTest.apk` is only for tests). For auto-updates, follow the README's Obtainium section. Verify downloads with `SHA256SUMS`.
           NOTES
           if ! gh release view "$release_tag" >/dev/null 2>&1; then
             gh release create "$release_tag" --target "$GITHUB_SHA" --title "AI Pipelines · $release_tag" --notes-file /tmp/release-notes.md
+          else
+            gh release edit "$release_tag" --title "AI Pipelines · $release_tag" --notes-file /tmp/release-notes.md
           fi
           gh release upload "$release_tag" dist/*.apk dist/SHA256SUMS --clobber

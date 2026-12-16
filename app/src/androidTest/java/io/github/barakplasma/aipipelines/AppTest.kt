@@ -183,6 +183,27 @@ class AppTest {
         }
     }
 
+    @Test fun indraOcrUiAndModelsCatalogAreWired() {
+        val p = pipeline("Indra", Step(Kind.INDRA_OCR, indraFormat = IndraFormat.MARKDOWN, indraTables = true))
+        seed(p)
+        launch(p).use {
+            await("Indra step shown", Until.hasObject(By.text("1. Indra OCR (image)")), 10_000)
+            assertTrue("Indra OCR should offer image input", device.hasObject(By.text("Choose image…")))
+            assertNull(device.findObject(By.text("Test text")))
+            assertNotNull(device.findObject(By.text("Markdown · tables")))
+            device.findObject(By.text("1. Indra OCR (image)")).click()
+            await("Indra editor shows tables toggle", Until.hasObject(By.text("Parse tables")), 10_000)
+            assertNotNull(device.findObject(By.text("Output format:")))
+            device.findObject(By.text("Cancel")).click()
+        }
+        ActivityScenario.launch(ModelsActivity::class.java).use { scenario ->
+            await("Models screen loaded", Until.hasObject(By.textStartsWith("On this phone:")), 30_000)
+            var allTexts = emptyList<String>()
+            scenario.onActivity { allTexts = texts(it.window.decorView) }
+            assertTrue("Models screen should list Indra OCR: $allTexts", allTexts.any { it.startsWith("Indra OCR") })
+        }
+    }
+
     /** Black text on white, saved as JPEG in the app's cache; file:// is fine in-process. */
     private fun image(text: String, filename: String = "test-image.jpg"): android.net.Uri {
         val b = android.graphics.Bitmap.createBitmap(1200, 400, android.graphics.Bitmap.Config.ARGB_8888)

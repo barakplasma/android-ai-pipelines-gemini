@@ -10,8 +10,10 @@ android {
         targetSdk = 36
         // CI sets these per run so every main build is a newer version (Obtainium/Android compare them).
         versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 1
-        versionName = System.getenv("VERSION_NAME") ?: "1.0.0-dev"
+        versionName = System.getenv("VERSION_NAME") ?: "1.1.0-dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Android 16 (API 36) is 64-bit only; omit 32-bit ONNX Runtime native libs to keep the APK small.
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     // Stable key from CI secrets so updates install over each other; without it AGP's random per-machine debug key is used.

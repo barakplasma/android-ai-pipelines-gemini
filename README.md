@@ -6,7 +6,7 @@ No notification access, no notification posting, no accounts, no analytics. Perm
 
 ```mermaid
 flowchart LR
-    I[Shared image] --> V[Step 1: image to text<br/>Text Recognition · Labels · Barcodes · Objects · Faces<br/>Image Description · Nano prompt · Remote vision]
+    I[Shared image] --> V[Step 1: image to text<br/>Text Recognition · Indra OCR · Labels · Barcodes · Objects · Faces<br/>Image Description · Nano prompt · Remote vision]
     V --> C
     S[Shared text] --> C{{Enabled steps, in your order}}
     C --> L[On-device ML Kit node<br/>Translate · Summarize · Prompt · Rewrite<br/>Proofread · Entities · Language ID · Smart Reply]
@@ -20,7 +20,7 @@ See the [feature spec](docs/features.md) for the available inputs, steps, and ou
 
 ## Install
 
-Every merge to `main` that passes CI publishes a GitHub release `v1.0.<build number>` with `ai-pipelines-debug.apk` and `SHA256SUMS` (ignore `ai-pipelines-androidTest.apk`; it's for tests). Download it from [Releases](https://github.com/barakplasma/android-ai-pipelines/releases), signed in to GitHub because the repo is private, and open it on your phone.
+Every merge to `main` that passes CI publishes a GitHub release `v1.1.<build number>` with `ai-pipelines-debug.apk` and `SHA256SUMS` (ignore `ai-pipelines-androidTest.apk`; it's for tests). Download it from [Releases](https://github.com/barakplasma/android-ai-pipelines/releases), signed in to GitHub because the repo is private, and open it on your phone.
 
 ### Auto-updates with Obtainium
 
@@ -75,6 +75,7 @@ Share an image to **AI Pipelines** (or tap **Choose image…** on a pipeline) an
 | Step | Runs | Output |
 |---|---|---|
 | ML Kit Text Recognition | On-device (Play services model) | The text in the image. Script: Latin, Chinese, Devanagari, Japanese or Korean. |
+| Indra OCR | On-device (ONNX Runtime, Hugging Face download) | Structured Markdown, Plain text, or JSON across 80+ languages with auto-orientation, reading order, and optional table parsing (~43 MB one-time download; `datalab-openrail-m`). |
 | ML Kit Image Labeling | On-device (Play services model) | Labels with confidence, one per line, for example `Dog (92%)`. |
 | ML Kit Barcode Scanning | On-device (Play services model) | Each barcode's or QR code's raw value, one per line. |
 | ML Kit Object Detection | On-device (built in) | Up to 5 prominent objects with a coarse category and position. |
