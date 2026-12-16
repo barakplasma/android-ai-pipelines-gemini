@@ -1,0 +1,108 @@
+name: AI Pipelines CI and APK release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: ci/requirements.txt
+      - run: pip install -r ci/requirements.txt
+      - name: Reserve disk space for containerized Android emulator
+        run: |
+          if [[ -n "${ANDROID_HOME:-}" ]]; then
+            sudo rm -rf "$ANDROID_HOME/ndk" "$ANDROID_HOME/cmake"
+          fi
+      - name: Cache Gradle downloads used by Dagger
+        id: gradle-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ai-pipelines-gradle
+          key: dagger-gradle-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: dagger-gradle-v1-${{ runner.os }}-${{ runner.arch }}-
+      - name: Dagger build, unit tests, lint and Android 16 emulator tests
+        uses: dagger/dagger-for-github@v8.4.1
+        env:
+          # Every run is a newer version; main pushes are released as v1.0.<run number>.
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: 1.0.${{ github.run_number }}
+          # Optional stable signing key (see README "Auto-updates with Obtainium"). Empty = random debug key.
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        with:
+          version: v0.21.11
+          verb: run
+          args: >-
+            python ci/pipeline.py --output dist
+            --gradle-cache "$RUNNER_TEMP/ai-pipelines-gradle"
+            ${{ steps.gradle-cache.outputs.cache-hit != 'true' && '--save-gradle-cache' || '' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai-pipelines-apks
+          # PR APKs are for short-term review. Other builds use the repository default.
+          retention-days: ${{ github.event_name == 'pull_request' && 3 || 0 }}
+          path: |
+            dist/*.apk
+            dist/SHA256SUMS
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-and-lint-reports
+          path: |
+            dist/reports/
+            dist/build.log
+            dist/emulator.log
+            dist/logcat.txt
+            dist/screen.png
+            dist/instrumentation.txt
+            dist/acceleration.txt
+            dist/*exit-code
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ai-pipelines-apks
+          path: dist
+      - name: Publish tested debug APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_NUMBER: ${{ github.run_number }}
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            release_tag="$GITHUB_REF_NAME"
+          else
+            release_tag="v1.0.${RUN_NUMBER}" # matches the APK's versionName, so Obtainium can compare
+          fi
+          cat > /tmp/release-notes.md <<'NOTES'
+          AI Pipelines debug APK for personal sideloading. Requires Android 16/API 36 or newer. Built, unit-tested, linted and tested on an Android 16 emulator with Dagger.
+
+          Share text to AI Pipelines and run a chain of steps: ML Kit Translate, ML Kit Summarize, Gemini Nano prompts and OpenAI-compatible endpoints (chat completions or responses). Also Rewrite, Proofread, Entity Extraction, Language ID and Smart Reply nodes; share the final output onwards. No notification access. Summarize, Nano prompts, Rewrite and Proofread need a supported Gemini Nano/AICore device. Install ai-pipelines-debug.apk (ai-pipelines-androidTest.apk is only for tests). For auto-updates, follow the README's Obtainium section. Verify downloads with SHA256SUMS.
+          NOTES
+          if ! gh release view "$release_tag" >/dev/null 2>&1; then
+            gh release create "$release_tag" --target "$GITHUB_SHA" --title "AI Pipelines · $release_tag" --notes-file /tmp/release-notes.md
+          fi
+          gh release upload "$release_tag" dist/*.apk dist/SHA256SUMS --clobber

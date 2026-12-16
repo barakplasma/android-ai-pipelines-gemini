@@ -1,0 +1,107 @@
+name: Real-device tests (Device Run)
+
+# Manual only: rents real Pixel 10 hardware (billed to your GCP project) through Google's Developer Device
+# Platform (`gcloud beta device-run`, Preview), the successor to `gcloud firebase test`.
+# Auth: Workload Identity Federation (OIDC). No service-account key is stored in GitHub: the job's short-lived
+# OIDC token is exchanged for temporary Google credentials. Needs repository variables GCP_PROJECT_ID,
+# GCP_WORKLOAD_IDENTITY_PROVIDER and GCP_SERVICE_ACCOUNT; one-time setup in ci/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      devices:
+        description: "Space-separated Device Run ids. mediumphone-arm-36 = Android 16 emulator ($0.017/min, default); frankel-36 = Pixel 10 ($0.083/min). Run with list_only to see all ids. The app needs Android 16 (API 36)."
+        required: false
+        default: "mediumphone-arm-36"
+        type: string
+      list_only:
+        description: "Only list the available Android devices and emulators (free; builds and runs nothing)"
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+jobs:
+  test-lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write # lets the job request a GitHub OIDC token for Workload Identity Federation
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - name: Check Workload Identity Federation variables
+        env:
+          PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          SA: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          PROJECT: ${{ vars.GCP_PROJECT_ID }}
+        run: |
+          if [ -z "$PROVIDER" ] || [ -z "$SA" ] || [ -z "$PROJECT" ]; then
+            echo "::error::Set repository variables GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_SERVICE_ACCOUNT and GCP_PROJECT_ID (see ci/README.md)."
+            exit 1
+          fi
+      - name: Authenticate to Google Cloud (OIDC, no stored key)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+      # device-run is Preview: the runner image's gcloud may predate it, so install the current release.
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          version: latest
+          install_components: beta
+      - name: List Device Run devices
+        if: ${{ inputs.list_only }}
+        run: gcloud beta device-run devices list --filter="platform:android"
+      - name: Build app and instrumentation APKs
+        if: ${{ !inputs.list_only }}
+        run: ./gradlew --no-daemon --console plain assembleDebug assembleDebugAndroidTest
+      - name: Run instrumentation tests on real devices
+        if: ${{ !inputs.list_only }}
+        env:
+          DEVICES: ${{ inputs.devices }}
+        run: |
+          set -euo pipefail
+          ids=()
+          for id in $DEVICES; do
+            [[ "$id" =~ ^[a-z0-9_-]+$ ]] || { echo "::error::Bad device id: $id"; exit 1; }
+            ids+=("$id")
+          done
+          device_list=$(IFS=,; echo "${ids[*]}")
+          # One session, all devices in parallel. Gemini Nano tests skip themselves where AICore can't run them.
+          gcloud beta device-run sessions submit instrumentation \
+            --device="$device_list" \
+            --apps=app/build/outputs/apk/debug/app-debug.apk \
+            --test=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
+            --locale=en-US --orientation=portrait \
+            --instrumentation-timeout=45m \
+            --labels="commit=${GITHUB_SHA:0:12}" \
+            --async 2>&1 | tee submit.log
+          # `--format=value(name)` printed nothing in practice; gcloud reports the ID as "Creating session [session-<uuid>]".
+          session=$(grep -oE 'session-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' submit.log | head -1)
+          [ -n "$session" ] || { echo "::error::Could not find the session ID in the submit output"; exit 1; }
+          echo "Session: $session"
+          # The outcome is decided below from the session report, whatever `wait` returns.
+          gcloud beta device-run sessions wait "$session" || true
+          gcloud beta device-run sessions describe "$session" --full | tee session.yaml
+          # Show why Gemini Nano tests ran or skipped (GenAiDeviceTest logs each node's readiness).
+          gcloud storage cat "gs://${GOOGLE_CLOUD_PROJECT}-devicerun/automation/sessions/${session}/*/*/logcat.txt" 2>/dev/null \
+            | grep "GenAiDeviceTest" || true
+          # Preferred: the report field (needs --full). Fallback: describe's own status line,
+          # "Session [...] finished with result [PASSED]", which it prints to stderr.
+          result=$(gcloud beta device-run sessions describe "$session" --full --format="value(sessionReport.result.resultType)" 2>describe.err || true)
+          [ -n "$result" ] || result=$(sed -n 's/.*finished with result \[\([A-Z_]*\)\].*/\1/p' describe.err | tail -1)
+          echo "Session result: ${result:-unknown}"
+          [ "$result" = "PASSED" ] || { echo "::error::Device Run session did not pass (result: ${result:-unknown})"; exit 1; }
+          summary=$(grep -m1 "test cases passed" session.yaml || true)
+          if echo "$summary" | grep -qE "[1-9][0-9]* skipped"; then
+            echo "::warning::Some tests were skipped (Gemini Nano tests skip where AICore is unavailable): ${summary}"
+          fi

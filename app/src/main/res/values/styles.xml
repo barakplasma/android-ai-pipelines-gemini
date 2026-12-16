@@ -1,0 +1,8 @@
+<resources>
+    <!-- Material 3 with Material You dynamic color (applied per activity in BaseActivity); DayNight follows the system. -->
+    <style name="AppTheme" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:statusBarColor">?attr/colorSurface</item>
+        <item name="android:navigationBarColor">?attr/colorSurface</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>
