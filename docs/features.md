@@ -57,6 +57,7 @@ The input column lists what each node consumes during a run and the settings tha
 | Language ID | Text | A detected language name and code, such as `Hebrew (he)` | On-device ML Kit, built in |
 | Smart Reply | An English incoming message | Up to three suggested replies | On-device ML Kit, built in |
 | Text Recognition (OCR) | One image and a selected script (Latin, Chinese, Devanagari, Japanese, or Korean) | Recognized text. The step fails if it finds no text | On-device ML Kit, Play services download |
+| Indra OCR | One image, output format (Markdown, Plain text, or JSON), and optional table parsing | Structured text with auto-orientation, reading order, and tables across 80+ languages. Fails if no text is found | On-device ONNX Runtime, Hugging Face download (`datalab-openrail-m`) |
 | Image Labeling | One image | Labels and confidence percentages, one per line, or `No labels found.` | On-device ML Kit, Play services download |
 | Barcode Scanning | One image | Raw barcode and QR values, one per line, or `No barcodes or QR codes found.` | On-device ML Kit, Play services download |
 | Object Detection | One image | Up to five objects with position, size, and a coarse category when available, or `No objects found.` | On-device ML Kit, built in |

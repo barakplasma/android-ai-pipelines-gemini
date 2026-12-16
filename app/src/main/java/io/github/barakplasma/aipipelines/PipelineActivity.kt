@@ -444,52 +444,67 @@ class PipelineActivity : BaseActivity() {
             label(details, "Couldn't open the image: ${e.message ?: e.javaClass.simpleName}").setTextColor(danger)
             return null
         }
-        for ((n, step) in active.withIndex()) {
-            progress("Step ${n + 1} of ${active.size} · ${step.kind.label}")
-            val body = resultCard(details, "${n + 1}. ${step.kind.label}", step.kind != Kind.SPEAK && step.kind != Kind.SAVE_FILE)
-            val ready = Runners.readiness(this, step, text)
-            val (online, metered) = network()
-            val blocked = when (Gate.of(ready.state, online, metered)) {
-                Gate.FAIL -> ready.message
-                Gate.NO_INTERNET -> "${ready.message}. No internet connection to download it."
-                Gate.ASK_MOBILE_DATA -> if (allowMobileData("Step ${n + 1} (${step.kind.label}) isn't set up yet.\n\n${ready.message}")) null
-                    else "Not downloaded: mobile data not allowed. Run again on Wi-Fi, or allow mobile data."
-                Gate.RUN -> null
-            }
-            if (blocked != null) {
-                fail(body, blocked)
-                return null
-            }
-            if (ready.state == Ready.DOWNLOAD) {
-                body.text = "Downloading model, then running…"
-                progress("Downloading model for ${step.kind.label}…")
-            }
-            try {
-                body.text = when (step.kind) {
-                    Kind.SPEAK -> {
-                        speech = OutputFiles.synthesize(this, text, step.language)
-                        "Speech audio generated."
-                    }
-                    Kind.SAVE_FILE -> "Choose where to save the output from the final result."
-                    else -> Runners.run(this, step, text, bitmap, audio.takeIf { n == 0 }, onDownload = { percent ->
-                        val status = if (percent == null) "Downloading speech model…" else "Downloading speech model · $percent%"
-                        body.text = status
-                        progress(status)
-                    }) { partial ->
-                        if (step.kind == Kind.TRANSCRIBE) progress("Transcribing audio…")
-                        body.text = partial
-                    }.also { text = it }
+        try {
+            for ((n, step) in active.withIndex()) {
+                progress("Step ${n + 1} of ${active.size} · ${step.kind.label}")
+                val body = resultCard(details, "${n + 1}. ${step.kind.label}", step.kind != Kind.SPEAK && step.kind != Kind.SAVE_FILE)
+                val ready = Runners.readiness(this, step, text)
+                val (online, metered) = network()
+                val blocked = when (Gate.of(ready.state, online, metered)) {
+                    Gate.FAIL -> ready.message
+                    Gate.NO_INTERNET -> "${ready.message}. No internet connection to download it."
+                    Gate.ASK_MOBILE_DATA -> if (allowMobileData("Step ${n + 1} (${step.kind.label}) isn't set up yet.\n\n${ready.message}")) null
+                        else "Not downloaded: mobile data not allowed. Run again on Wi-Fi, or allow mobile data."
+                    Gate.RUN -> null
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                fail(body, e.message ?: e.javaClass.simpleName)
-                return null
+                if (blocked != null) {
+                    fail(body, blocked)
+                    return null
+                }
+                if (ready.state == Ready.DOWNLOAD) {
+                    body.text = "Downloading model, then running…"
+                    progress("Downloading model for ${step.kind.label}…")
+                }
+                try {
+                    body.text = when (step.kind) {
+                        Kind.SPEAK -> {
+                            speech = OutputFiles.synthesize(this, text, step.language)
+                            "Speech audio generated."
+                        }
+                        Kind.SAVE_FILE -> "Choose where to save the output from the final result."
+                        else -> Runners.run(this, step, text, bitmap, audio.takeIf { n == 0 }, onDownload = { percent ->
+                            val what = when (step.kind) {
+                                Kind.TRANSCRIBE -> "speech model"
+                                Kind.INDRA_OCR -> "Indra OCR model"
+                                else -> "model"
+                            }
+                            val status = if (percent == null) "Downloading $what…" else "Downloading $what · $percent%"
+                            body.text = status
+                            progress(status)
+                        }) { partial ->
+                            when (step.kind) {
+                                Kind.TRANSCRIBE -> progress("Transcribing audio…")
+                                Kind.INDRA_OCR -> progress(partial)
+                                else -> Unit
+                            }
+                            body.text = partial
+                        }.also { text = it }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    fail(body, e.message ?: e.javaClass.simpleName)
+                    return null
+                }
+                bitmap?.recycle()
+                bitmap = null
+                onStepDone(n + 1)
             }
+            return PageOutput(text, speech)
+        } finally {
+            bitmap?.recycle()
             bitmap = null
-            onStepDone(n + 1)
         }
-        return PageOutput(text, speech)
     }
 
     private fun fail(body: TextView, why: String) { body.text = "Failed: $why\nLater steps skipped."; body.setTextColor(danger) }
@@ -612,6 +627,7 @@ class PipelineActivity : BaseActivity() {
         Kind.PROMPT -> s.prompt.replace('\n', ' ').take(60) + if (s.output == OutputType.NONE) "" else " · ${s.output.label}"
         Kind.OPENAI -> Provider.load(this).apply(s).let { r -> "${r.model.ifBlank { "no model" }} @ ${runCatching { URI(r.baseUrl.trim()).host }.getOrNull() ?: "no URL"}" } + if (s.output == OutputType.NONE) "" else " · ${s.output.label}"
         Kind.OCR -> OCR_SCRIPTS[s.language]?.substringBefore(" (") ?: s.language
+        Kind.INDRA_OCR -> "${s.indraFormat.label}${if (s.indraTables) " · tables" else ""}"
         Kind.ENTITIES, Kind.LANGUAGE_ID, Kind.SMART_REPLY, Kind.IMAGE_LABELS, Kind.BARCODES, Kind.OBJECTS, Kind.FACES, Kind.DESCRIBE_IMAGE -> ""
     }
 
@@ -714,6 +730,19 @@ class PipelineActivity : BaseActivity() {
                 label(box, "Outputs the text in the image. Script:", 14f)
                 val codes = OCR_SCRIPTS.keys.toList()
                 spinner(box, OCR_SCRIPTS.values.toList(), codes.indexOf(draft.language).coerceAtLeast(0)) { p -> set { it.copy(language = codes[p]) } }
+            }
+            Kind.INDRA_OCR -> {
+                label(box, "On-device document OCR supporting 80+ languages, auto-orientation, reading order, and tables (~${IndraModels.APPROX_MB} MB one-time download). ${IndraModels.LICENSE_NOTE}", 14f)
+                label(box, "Output format:", 14f)
+                val formats = IndraFormat.entries
+                spinner(box, formats.map { it.label }, formats.indexOf(draft.indraFormat).coerceAtLeast(0)) { p ->
+                    set { it.copy(indraFormat = formats[p]) }
+                }
+                box.addView(MaterialSwitch(this).apply {
+                    text = "Parse tables"
+                    isChecked = draft.indraTables
+                    setOnCheckedChangeListener { _, checked -> set { it.copy(indraTables = checked) } }
+                })
             }
             Kind.IMAGE_LABELS -> label(box, "Lists what's in the image (400+ everyday labels) with confidence.", 14f)
             Kind.BARCODES -> label(box, "Outputs the contents of every barcode and QR code in the image, one per line.", 14f)

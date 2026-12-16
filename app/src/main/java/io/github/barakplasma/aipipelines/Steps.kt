@@ -9,7 +9,7 @@ enum class Kind(val label: String, val image: Boolean = false) {
     TRANSLATE("ML Kit Translate"), SUMMARIZE("ML Kit Summarize"), PROMPT("ML Kit Prompt (Gemini Nano)"),
     REWRITE("ML Kit Rewrite"), PROOFREAD("ML Kit Proofread"), ENTITIES("ML Kit Entity Extraction"),
     LANGUAGE_ID("ML Kit Language ID"), SMART_REPLY("ML Kit Smart Reply"), OPENAI("OpenAI-compatible API (remote)"),
-    OCR("ML Kit Text Recognition (image)", true), IMAGE_LABELS("ML Kit Image Labeling (image)", true),
+    OCR("ML Kit Text Recognition (image)", true), INDRA_OCR("Indra OCR (image)", true), IMAGE_LABELS("ML Kit Image Labeling (image)", true),
     BARCODES("ML Kit Barcode Scanning (image)", true), OBJECTS("ML Kit Object Detection (image)", true),
     FACES("ML Kit Face Detection (image)", true), DESCRIBE_IMAGE("ML Kit Image Description (Gemini Nano, image)", true),
     TRANSCRIBE("ML Kit Speech Recognition (Gemini Nano)"),
@@ -31,6 +31,7 @@ enum class Kind(val label: String, val image: Boolean = false) {
         LANGUAGE_ID -> "Identify the language of text"
         SMART_REPLY -> "Suggest replies to an English message"
         OCR -> "Extract text from an image"
+        INDRA_OCR -> "Extract structured text and tables (80+ languages)"
         IMAGE_LABELS -> "List labels for an image"
         BARCODES -> "Read barcode and QR code values"
         OBJECTS -> "List objects and their positions"
@@ -54,6 +55,8 @@ data class Step(
     val responsesApi: Boolean = false,
     val style: String = REWRITE_STYLES.first(), // REWRITE output type
     val output: OutputType = OutputType.NONE, // PROMPT/OPENAI: built-in structured output
+    val indraFormat: IndraFormat = IndraFormat.MARKDOWN, // INDRA_OCR output format
+    val indraTables: Boolean = true, // INDRA_OCR table structure recognition
 )
 
 /** Languages Google's on-device SDKs accept. Shown as guidance; other picks fail with [check]'s message. */
@@ -101,7 +104,7 @@ fun inputProblem(steps: List<Step>, hasImage: Boolean, text: String, hasAudio: B
         hasAudio && first.kind == Kind.TRANSCRIBE -> null
         hasAudio -> "Put Speech Recognition first to run a pipeline on audio."
         first.kind == Kind.TRANSCRIBE -> "Record audio here or share an audio file to AI Pipelines."
-        hasImage && !first.kind.acceptsImage -> "Step 1 (${first.kind.label}) reads text, not images. Put an image step first: Text Recognition, Image Labeling, Image Description, Prompt (Gemini Nano) or a remote step."
+        hasImage && !first.kind.acceptsImage -> "Step 1 (${first.kind.label}) reads text, not images. Put an image step first: Text Recognition, Indra OCR, Image Labeling, Image Description, Prompt (Gemini Nano) or a remote step."
         !hasImage && first.kind.image -> "Step 1 (${first.kind.label}) needs an image. Share an image to AI Pipelines, or tap Choose image."
         !hasImage && text.isEmpty() -> "Enter text."
         else -> null
@@ -161,7 +164,9 @@ object StepsJson {
     val defaults = listOf(Step(Kind.TRANSLATE), Step(Kind.SUMMARIZE, enabled = false))
     fun encode(steps: List<Step>) = JSONArray(steps.map {
         JSONObject().put("kind", it.kind.name).put("enabled", it.enabled).put("language", it.language).put("bullets", it.bullets)
-            .put("prompt", it.prompt).put("baseUrl", it.baseUrl).put("apiKey", it.apiKey).put("model", it.model).put("responsesApi", it.responsesApi).put("style", it.style).put("output", it.output.name)
+            .put("prompt", it.prompt).put("baseUrl", it.baseUrl).put("apiKey", it.apiKey).put("model", it.model).put("responsesApi", it.responsesApi)
+            .put("style", it.style).put("output", it.output.name)
+            .put("indraFormat", it.indraFormat.name).put("indraTables", it.indraTables)
     }).toString()
     fun decode(json: String?): List<Step> {
         if (json.isNullOrBlank()) return defaults
@@ -169,7 +174,9 @@ object StepsJson {
         return (0 until a.length()).map { i ->
             val o = a.getJSONObject(i)
             Step(Kind.valueOf(o.getString("kind")), o.optBoolean("enabled", true), o.optString("language", "en"), o.optInt("bullets", 3),
-                o.optString("prompt"), o.optString("baseUrl"), o.optString("apiKey"), o.optString("model"), o.optBoolean("responsesApi"), o.optString("style", REWRITE_STYLES.first()), OutputType.of(o.optString("output")))
+                o.optString("prompt"), o.optString("baseUrl"), o.optString("apiKey"), o.optString("model"), o.optBoolean("responsesApi"),
+                o.optString("style", REWRITE_STYLES.first()), OutputType.of(o.optString("output")),
+                IndraFormat.of(o.optString("indraFormat")), o.optBoolean("indraTables", true))
         }
     }
 }

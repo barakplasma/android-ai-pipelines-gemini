@@ -91,7 +91,7 @@ abstract class BaseActivity : Activity() {
         val failed = unavailableMessage.takeIf { it.isNotEmpty() }?.let { mutableListOf(it) } ?: mutableListOf()
         for ((n, pair) in needed.withIndex()) {
             progress("Downloading ${n + 1}/${needed.size}: ${pair.first.kind.label}… keep the app open.")
-            try { Runners.prepare(this, pair.first) { percent -> if (percent != null) progress("Downloading speech model · $percent%") } } catch (e: CancellationException) { throw e } catch (e: Exception) { failed += "${pair.first.kind.label}: ${e.message ?: e.javaClass.simpleName}" }
+            try { Runners.prepare(this, pair.first) { percent -> if (percent != null) progress("Downloading ${pair.first.kind.label} · $percent%") } } catch (e: CancellationException) { throw e } catch (e: Exception) { failed += "${pair.first.kind.label}: ${e.message ?: e.javaClass.simpleName}" }
         }
         return if (failed.isEmpty()) "✓ Models downloaded." else "Some downloads failed:\n" + failed.joinToString("\n")
     }

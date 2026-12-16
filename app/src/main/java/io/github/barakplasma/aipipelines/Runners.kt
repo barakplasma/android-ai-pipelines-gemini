@@ -85,6 +85,11 @@ object Runners {
     /** [image] is only given to the first step (see [inputProblem]). */
     suspend fun run(context: Context, step: Step, text: String, image: Bitmap? = null, audio: Uri? = null, onDownload: suspend (Int?) -> Unit = {}, onText: suspend (String) -> Unit = {}): String = when (step.kind) {
         Kind.OCR, Kind.IMAGE_LABELS, Kind.BARCODES, Kind.OBJECTS, Kind.FACES -> see(context, step, requireNotNull(image) { "This step needs an image" })
+        Kind.INDRA_OCR -> {
+            val img = requireNotNull(image) { "This step needs an image" }
+            if (!IndraModels.isInstalled(context)) IndraModels.download(context, onDownload)
+            IndraOcrEngine.recognize(context, img, step.indraFormat, step.indraTables, onText)
+        }
         Kind.DESCRIBE_IMAGE -> describe(context, requireNotNull(image) { "This step needs an image" }, onText)
         Kind.SPEAK, Kind.SAVE_FILE -> error("Output steps are handled by PipelineActivity")
         Kind.TRANSCRIBE -> Speech.transcribe(context, step, requireNotNull(audio) { "This step needs an audio file" }, onDownload, onText)
@@ -145,6 +150,8 @@ object Runners {
                 if (ModuleInstall.getClient(context).areModulesAvailable(it as OptionalModuleApi).await().areModulesAvailable()) Readiness(Ready.READY, "Ready")
                 else Readiness(Ready.DOWNLOAD, "Model not downloaded yet (Google Play services, a few MB)")
             }
+            Kind.INDRA_OCR -> if (IndraModels.isInstalled(context)) Readiness(Ready.READY, "Ready")
+                else Readiness(Ready.DOWNLOAD, "Indra OCR model bundle not downloaded yet (~${IndraModels.APPROX_MB} MB)")
             Kind.DESCRIBE_IMAGE -> describer(context).let { c -> try { genAiStatus("Image Description", c.checkFeatureStatus()) } finally { c.close() } }
             Kind.OPENAI -> Provider.load(context).apply(step).let {
                 if (it.baseUrl.isBlank() || it.model.isBlank()) Readiness(Ready.UNAVAILABLE, "Set the base URL and model on the step, or sign in under Remote AI on the main screen")
@@ -170,6 +177,7 @@ object Runners {
             Kind.PROOFREAD -> proofreader(context, step).let { c -> try { genAiReady("Proofreading", c::checkFeatureStatus, c::downloadFeature) } finally { c.close() } }
             Kind.PROMPT -> Generation.getClient().let { m -> try { nanoReady(m) } finally { m.close() } }
             Kind.OCR, Kind.IMAGE_LABELS, Kind.BARCODES, Kind.FACES -> vision(step).use { install(context, it as OptionalModuleApi) }
+            Kind.INDRA_OCR -> { IndraModels.download(context, onDownload) }
             Kind.DESCRIBE_IMAGE -> describer(context).let { c -> try { genAiReady("Image Description", c::checkFeatureStatus, c::downloadFeature) } finally { c.close() } }
             Kind.LANGUAGE_ID, Kind.SMART_REPLY, Kind.OPENAI, Kind.OBJECTS, Kind.SPEAK, Kind.SAVE_FILE -> Unit
         }

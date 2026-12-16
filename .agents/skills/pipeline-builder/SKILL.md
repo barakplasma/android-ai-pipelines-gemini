@@ -37,6 +37,7 @@ The app assigns a fresh ID on import. Optional pipeline fields are `testText` an
 | REWRITE, PROOFREAD | Text, language en/ja/ko/de/fr/it/es. REWRITE `style` is REPHRASE, SHORTEN, ELABORATE, FRIENDLY, PROFESSIONAL, or EMOJIFY | Edited text |
 | LANGUAGE_ID, ENTITIES, SMART_REPLY | Text. SMART_REPLY expects English | Language, entities, or suggested replies |
 | OCR | Image, script `language` en/zh/hi/ja/ko | Recognized text |
+| INDRA_OCR | Image, optional `indraFormat` (`MARKDOWN`, `PLAIN_TEXT`, or `JSON`, default `MARKDOWN`), optional `indraTables` boolean (default `true`) | Structured text, layout, and tables (80+ languages, on-device ONNX) |
 | IMAGE_LABELS, BARCODES, OBJECTS, FACES, DESCRIBE_IMAGE | Image | Text describing detections or image content |
 | TRANSCRIBE | Audio and spoken locale such as `en-US`, `fr-FR`, or `es-ES` | Transcript |
 | PROMPT, OPENAI | Text or first-step image, with a `prompt`. The placeholder is `{text}`. Optional `output` is NONE, FIELDS, CLASSIFICATION, or BULLETS | Text or JSON encoded as text |

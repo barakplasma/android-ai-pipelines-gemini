@@ -100,7 +100,7 @@ class StepsTest {
         assertEquals(listOf("translate:fr", "translate:de", "translate:he"), catalog.filter { it.group == ModelGroup.TRANSLATE }.map { it.id }) // English is built in; the rest sorted by language name (French, German, Hebrew)
         assertEquals(listOf("entity:en", "entity:ja"), catalog.filter { it.group == ModelGroup.ENTITIES }.map { it.id })
         assertEquals(listOf("nano:prompt", "nano:summarize", "nano:rewrite", "nano:proofread", "nano:describe"), catalog.filter { it.group == ModelGroup.NANO }.map { it.id })
-        assertEquals(listOf("vision:ocr-en", "vision:ocr-zh", "vision:ocr-hi", "vision:ocr-ja", "vision:ocr-ko", "vision:labels", "vision:barcodes", "vision:faces"), catalog.filter { it.group == ModelGroup.VISION }.map { it.id })
+        assertEquals(listOf("vision:ocr-en", "vision:ocr-zh", "vision:ocr-hi", "vision:ocr-ja", "vision:ocr-ko", "vision:indra-ocr", "vision:labels", "vision:barcodes", "vision:faces"), catalog.filter { it.group == ModelGroup.VISION }.map { it.id })
         val speech = catalog.filter { it.group == ModelGroup.SPEECH }
         assertEquals(Support.SPEECH.toSet(), speech.map { it.step?.language }.toSet())
         assertTrue(speech.all { it.step?.kind == Kind.TRANSCRIBE })
@@ -196,5 +196,33 @@ class StepsTest {
         }
         assertEquals(listOf("Hello", "Hello there"), partial)
         assertEquals("Hello there", result)
+    }
+
+    @Test fun indraOcrRoundTripsAndValidatesAsImageFirstStep() {
+        val indra = Step(Kind.INDRA_OCR, indraFormat = IndraFormat.JSON, indraTables = false)
+        assertEquals(listOf(indra), StepsJson.decode(StepsJson.encode(listOf(indra))))
+
+        // Older exports without indraFormat/indraTables default cleanly
+        val legacy = StepsJson.decode("""[{"kind":"INDRA_OCR"}]""").single()
+        assertEquals(IndraFormat.MARKDOWN, legacy.indraFormat)
+        assertEquals(true, legacy.indraTables)
+        assertEquals(IndraFormat.MARKDOWN, IndraFormat.of("UNKNOWN"))
+
+        // Image-only first step & Document Scanner compatibility
+        val translate = Step(Kind.TRANSLATE)
+        assertNull(inputProblem(listOf(indra, translate), hasImage = true, text = ""))
+        assertNotNull(inputProblem(listOf(indra), hasImage = false, text = "hi"))
+        assertNotNull(inputProblem(listOf(translate, indra), hasImage = true, text = "hi"))
+        assertNull(documentScannerProblem(listOf(indra, translate)))
+
+        // PipelineDraft accepts INDRA_OCR pipelines
+        val draftJson = Backup.export(
+            listOf(Pipeline("id", "Scan tables", listOf(indra, translate), scanDocument = true)),
+            null, null, withKeys = false,
+        )
+        val parsed = PipelineDraft.read(draftJson)
+        assertEquals(Kind.INDRA_OCR, parsed.steps.first().kind)
+        assertEquals(IndraFormat.JSON, parsed.steps.first().indraFormat)
+        assertEquals(false, parsed.steps.first().indraTables)
     }
 }
